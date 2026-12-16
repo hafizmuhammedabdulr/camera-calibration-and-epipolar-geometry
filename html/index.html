@@ -1,0 +1,763 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>ENSE 812 - Assignment A03</title>
+
+<style>
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    background: #f4f7fb;
+    color: #253449;
+    line-height: 1.7;
+    max-width: 1100px;
+    margin: auto;
+    padding: 28px;
+}
+
+h1, h2, h3 {
+    color: #15375b;
+}
+
+h1 {
+    text-align: center;
+    margin-bottom: 8px;
+}
+
+h2 {
+    border-bottom: 2px solid #3578b5;
+    padding-bottom: 9px;
+    margin-top: 38px;
+}
+
+.subtitle {
+    text-align: center;
+    color: #52657c;
+}
+
+section {
+    background: white;
+    border-radius: 10px;
+    padding: 24px;
+    margin: 24px 0;
+    box-shadow: 0 2px 9px rgba(0,0,0,0.06);
+}
+
+img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 18px auto 8px;
+    border: 1px solid #d7e0e9;
+}
+
+figure {
+    margin: 25px 0;
+}
+
+figcaption {
+    text-align: center;
+    font-size: 14px;
+    color: #52657c;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 18px 0;
+}
+
+th, td {
+    border: 1px solid #d8e0e8;
+    padding: 11px;
+    text-align: left;
+}
+
+th {
+    background: #eaf2fa;
+}
+
+pre {
+    background: #edf2f7;
+    padding: 16px;
+    overflow-x: auto;
+    border-radius: 6px;
+}
+
+.note {
+    background: #f0f5fa;
+    border-left: 4px solid #3578b5;
+    padding: 14px;
+    margin: 18px 0;
+}
+
+footer {
+    text-align: center;
+    margin-top: 40px;
+    color: #687789;
+}
+</style>
+</head>
+
+<body>
+
+<h1>Camera Calibration and Fundamental Matrix Estimation with RANSAC</h1>
+
+<p class="subtitle">
+ENSE 812 - Application of Deep Learning in Computer Vision<br>
+Assignment A03
+</p>
+
+<!-- Replace the student name if required -->
+<p class="subtitle">
+Student: Hafiz Muhammad Abdul Rehman<br>
+University of Regina
+</p>
+
+<section>
+<h2>1. Introduction</h2>
+
+<p>
+The objective of this assignment is to understand camera
+geometry and the relationship between corresponding points
+in multiple images.
+</p>
+
+<p>
+The assignment consists of three main parts:
+</p>
+
+<ol>
+<li>Estimating the camera projection matrix and camera center.</li>
+<li>Estimating the fundamental matrix using the normalized
+eight-point algorithm.</li>
+<li>Using RANSAC to reject incorrect ORB feature matches
+and estimate a reliable fundamental matrix.</li>
+</ol>
+
+<p>
+Additional experiments were conducted to evaluate coordinate
+normalization and confidence-based adaptive RANSAC.
+</p>
+</section>
+
+<section>
+<h2>2. Part I - Camera Projection Matrix</h2>
+
+<h3>2.1 Method</h3>
+
+<p>
+The camera projection matrix maps three-dimensional world
+coordinates to two-dimensional image coordinates.
+</p>
+
+<p>
+For each corresponding 3D and 2D point, two linear equations
+were constructed. The unknown projection matrix coefficients
+were calculated using NumPy's least-squares solver.
+The final coefficient was fixed to 1 to remove scale ambiguity.
+</p>
+
+<pre>
+solution = np.linalg.lstsq(A, b, rcond=None)
+M = np.append(solution[0], 1).reshape(3, 4)
+</pre>
+
+<h3>2.2 Estimated Projection Matrix</h3>
+
+<pre>
+M =
+[[ 0.76785834 -0.49384797 -0.02339781  0.00674445]
+ [-0.08521340 -0.09146818 -0.90652332 -0.08775678]
+ [ 0.18265016  0.29882917 -0.07419242  1.00000000]]
+</pre>
+
+<p>
+Total projection residual: <strong>0.044535</strong>.
+This is below the assignment's specified limit of 1.
+</p>
+
+<figure>
+<img src="images/part1_projection.png"
+     alt="Actual and projected 2D points">
+<figcaption>
+Figure 1: Comparison of actual and projected 2D points.
+The points closely overlap, indicating a low projection error.
+</figcaption>
+</figure>
+
+<h3>2.3 Camera Center</h3>
+
+<p>
+The camera center was estimated from the projection matrix
+using:
+</p>
+
+<pre>
+C = -inverse(Q) * m4
+</pre>
+
+<p>
+The implementation uses NumPy's linear system solver rather
+than explicitly calculating the matrix inverse.
+</p>
+
+<p>
+Estimated camera center:
+<strong>(-1.5126, -2.3517, 0.2827)</strong>
+</p>
+
+<figure>
+<img src="images/part1_camera_center.png"
+     alt="Estimated camera center in 3D">
+<figcaption>
+Figure 2: Estimated 3D camera location relative to the
+provided 3D points.
+</figcaption>
+</figure>
+
+<p>
+The small projection residual and camera center visualization
+indicate that the estimated projection matrix is reasonable.
+</p>
+</section>
+
+<section>
+<h2>3. Part II - Fundamental Matrix Estimation</h2>
+
+<h3>3.1 Method</h3>
+
+<p>
+The fundamental matrix represents the epipolar relationship
+between corresponding points in two images.
+</p>
+
+<p>
+The normalized eight-point algorithm was implemented using
+the following procedure:
+</p>
+
+<ol>
+<li>Center the coordinates around their mean.</li>
+<li>Scale the coordinates so that their average distance
+from the origin is approximately the square root of 2.</li>
+<li>Construct the linear system from the corresponding points.</li>
+<li>Estimate the fundamental matrix using singular value
+decomposition (SVD).</li>
+<li>Enforce rank 2 by setting the smallest singular value
+to zero.</li>
+<li>Denormalize the matrix to operate on the original
+image coordinates.</li>
+</ol>
+
+<p>
+The fundamental matrix should satisfy the epipolar
+constraint xB<sup>T</sup> F xA = 0 for corresponding points.
+</p>
+
+<h3>3.2 Estimated Fundamental Matrix</h3>
+
+<p>
+The fundamental matrix for the base image pair was:
+</p>
+
+<pre>
+F =
+[[-0.00000113  0.00001553 -0.00388209]
+ [ 0.00001074 -0.00000264  0.03122373]
+ [-0.00022724 -0.04291547  0.99858311]]
+</pre>
+
+<p>
+This matrix was calculated from the base point correspondence
+files using the implemented normalized eight-point algorithm.
+The matrix is defined up to scale.
+</p>
+
+<h3>3.3 Epipolar Line Visualization</h3>
+
+<figure>
+<img src="images/part2_epipolar_a.png"
+     alt="Epipolar lines in the first image">
+<figcaption>
+Figure 3: Epipolar lines for the first image.
+</figcaption>
+</figure>
+
+<figure>
+<img src="images/part2_epipolar_b.png"
+     alt="Epipolar lines in the second image">
+<figcaption>
+Figure 4: Epipolar lines for the second image.
+</figcaption>
+</figure>
+
+<p>
+The epipolar lines pass close to the corresponding feature
+points, demonstrating the estimated geometric relationship
+between the two views.
+</p>
+</section>
+
+<section>
+<h2>4. Part III - Fundamental Matrix with RANSAC</h2>
+
+<h3>4.1 Method</h3>
+
+<p>
+ORB feature matching can produce incorrect correspondences.
+RANSAC was implemented to identify matches consistent with
+a fundamental matrix.
+</p>
+
+<p>
+The implementation randomly selects eight correspondence
+pairs, estimates the fundamental matrix, and evaluates
+symmetric epipolar distances for all candidate matches.
+The model with the largest inlier consensus is retained.
+</p>
+
+<p>
+The fundamental matrix is then refined using detected inliers,
+and the final implementation rechecks the inlier set against
+the refined matrix.
+</p>
+
+<table>
+<tr><th>Parameter</th><th>Setting</th></tr>
+<tr><td>Maximum iterations</td><td>3000</td></tr>
+<tr><td>Sample size</td><td>8 points</td></tr>
+<tr><td>Inlier threshold</td><td>1.5 pixels</td></tr>
+<tr><td>Estimation method</td><td>Normalized eight-point algorithm</td></tr>
+<tr><td>Displayed matches</td><td>Up to 100</td></tr>
+</table>
+
+<h3>4.2 Experimental Results</h3>
+
+<table>
+<tr>
+<th>Image Pair</th>
+<th>ORB Matches</th>
+<th>Inliers</th>
+<th>Inlier Rate</th>
+</tr>
+<tr>
+<td>Mount Rushmore</td><td>1177</td><td>244</td><td>20.73%</td>
+</tr>
+<tr>
+<td>Notre Dame</td><td>1282</td><td>704</td><td>54.91%</td>
+</tr>
+<tr>
+<td>Gaudi</td><td>1037</td><td>222</td><td>21.41%</td>
+</tr>
+<tr>
+<td>Woodruff Dorm</td><td>1137</td><td>306</td><td>26.91%</td>
+</tr>
+</table>
+
+<div class="note">
+Results were recorded across different runs of randomized
+RANSAC. The Notre Dame row uses the later updated
+implementation. The original results for the other image
+pairs were recorded before the final refinement change.
+</div>
+
+<h3>4.3 Mount Rushmore</h3>
+
+<p>
+Mount Rushmore produced 244 inliers out of 1177 possible
+matches in the recorded test. The filtered visualization
+contains substantially fewer candidate correspondences
+than the original ORB output.
+</p>
+
+<figure>
+<img src="images/mount_rushmore_original.png"
+     alt="Mount Rushmore original ORB matches">
+<figcaption>Figure 5: Original ORB matches.</figcaption>
+</figure>
+
+<figure>
+<img src="images/mount_rushmore_ransac.png"
+     alt="Mount Rushmore RANSAC matches">
+<figcaption>Figure 6: RANSAC-filtered matches.</figcaption>
+</figure>
+
+<figure>
+<img src="images/mount_rushmore_epipolar_a.png"
+     alt="Mount Rushmore epipolar lines A">
+<figcaption>Figure 7: Epipolar lines in image A.</figcaption>
+</figure>
+
+<figure>
+<img src="images/mount_rushmore_epipolar_b.png"
+     alt="Mount Rushmore epipolar lines B">
+<figcaption>Figure 8: Epipolar lines in image B.</figcaption>
+</figure>
+
+<h3>4.4 Notre Dame</h3>
+
+<p>
+Notre Dame had 1282 possible matches. In the later
+recorded RANSAC experiment, 704 correspondences were
+classified as inliers, representing 54.91% of the input
+matches.
+</p>
+
+<figure>
+<img src="images/notre_dame_original.png"
+     alt="Notre Dame original matches">
+<figcaption>Figure 9: Original ORB matches.</figcaption>
+</figure>
+
+<figure>
+<img src="images/notre_dame_ransac.png"
+     alt="Notre Dame RANSAC matches">
+<figcaption>Figure 10: RANSAC-filtered matches.</figcaption>
+</figure>
+
+<figure>
+<img src="images/notre_dame_epipolar_a.png"
+     alt="Notre Dame epipolar lines A">
+<figcaption>Figure 11: Epipolar lines in image A.</figcaption>
+</figure>
+
+<figure>
+<img src="images/notre_dame_epipolar_b.png"
+     alt="Notre Dame epipolar lines B">
+<figcaption>Figure 12: Epipolar lines in image B.</figcaption>
+</figure>
+
+<h3>4.5 Gaudi's Episcopal Palace</h3>
+
+<p>
+Gaudi was a challenging image pair because of the detailed
+architectural patterns and potential for incorrect ORB matches.
+RANSAC identified 222 inliers from 1037 original
+correspondences in the recorded experiment.
+</p>
+
+<figure>
+<img src="images/gaudi_original.png"
+     alt="Gaudi original matches">
+<figcaption>Figure 13: Original ORB correspondences.</figcaption>
+</figure>
+
+<figure>
+<img src="images/gaudi_ransac.png"
+     alt="Gaudi RANSAC filtered matches">
+<figcaption>Figure 14: RANSAC-filtered correspondences.</figcaption>
+</figure>
+
+<figure>
+<img src="images/gaudi_epipolar_a.png"
+     alt="Gaudi epipolar lines A">
+<figcaption>Figure 15: Epipolar lines in image A.</figcaption>
+</figure>
+
+<figure>
+<img src="images/gaudi_epipolar_b.png"
+     alt="Gaudi epipolar lines B">
+<figcaption>Figure 16: Epipolar lines in image B.</figcaption>
+</figure>
+
+<h3>4.6 Woodruff Dorm</h3>
+
+<p>
+The Woodruff Dorm image pair produced 306 inliers from
+1137 original ORB correspondences, with an inlier
+percentage of 26.91% in the recorded experiment.
+</p>
+
+<figure>
+<img src="images/woodruff_original.png"
+     alt="Woodruff original matches">
+<figcaption>Figure 17: Original ORB correspondences.</figcaption>
+</figure>
+
+<figure>
+<img src="images/woodruff_ransac.png"
+     alt="Woodruff RANSAC matches">
+<figcaption>Figure 18: RANSAC-filtered correspondences.</figcaption>
+</figure>
+
+<figure>
+<img src="images/woodruff_epipolar_a.png"
+     alt="Woodruff epipolar lines A">
+<figcaption>Figure 19: Epipolar lines in image A.</figcaption>
+</figure>
+
+<figure>
+<img src="images/woodruff_epipolar_b.png"
+     alt="Woodruff epipolar lines B">
+<figcaption>Figure 20: Epipolar lines in image B.</figcaption>
+</figure>
+
+<h3>4.7 Error Analysis</h3>
+
+<table>
+<tr>
+<th>Image Pair</th>
+<th>Mean Error</th>
+<th>Median Error</th>
+<th>Maximum Error</th>
+</tr>
+<tr>
+<td>Mount Rushmore</td>
+<td>0.5177</td><td>0.4276</td><td>1.5641</td>
+</tr>
+<tr>
+<td>Notre Dame (original run)</td>
+<td>0.5882</td><td>0.5330</td><td>1.6144</td>
+</tr>
+<tr>
+<td>Gaudi</td>
+<td>0.5847</td><td>0.4939</td><td>2.0867</td>
+</tr>
+<tr>
+<td>Woodruff Dorm</td>
+<td>0.5132</td><td>0.3725</td><td>1.6041</td>
+</tr>
+</table>
+
+<p>
+Errors are measured in pixels using the returned
+visualization correspondences, limited to at most 100
+points. The errors quantify epipolar consistency rather
+than independent ground-truth matching accuracy.
+</p>
+</section>
+
+<section>
+<h2>5. Coordinate Normalization Experiment</h2>
+
+<p>
+An additional experiment compared fundamental matrix
+estimation with and without coordinate normalization.
+The same 100 RANSAC-filtered Notre Dame correspondences
+were used for both methods.
+</p>
+
+<table>
+<tr>
+<th>Metric</th>
+<th>Normalized</th>
+<th>Unnormalized</th>
+</tr>
+<tr>
+<td>Mean epipolar error</td>
+<td>0.5929 px</td><td>0.6262 px</td>
+</tr>
+<tr>
+<td>Median epipolar error</td>
+<td>0.5597 px</td><td>0.5530 px</td>
+</tr>
+</table>
+
+<p>
+Normalization reduced the mean epipolar error by
+approximately 5.3%. However, the median error was
+slightly higher after normalization. These results
+illustrate that normalization can improve numerical
+stability without improving every metric.
+</p>
+
+<figure>
+<img src="images/normalization_comparison.png"
+     alt="Normalization comparison">
+<figcaption>
+Figure 21: Comparison of mean epipolar error with and
+without normalization.
+</figcaption>
+</figure>
+</section>
+
+<section>
+<h2>6. Extra Credit - Adaptive RANSAC</h2>
+
+<h3>6.1 Motivation</h3>
+
+<p>
+The standard RANSAC implementation executes a fixed
+3000 iterations. This may perform unnecessary calculations
+when a good consensus model is identified earlier.
+</p>
+
+<p>
+To investigate this limitation, a confidence-based
+adaptive RANSAC algorithm was implemented separately
+from the required algorithm.
+</p>
+
+<h3>6.2 Adaptive Iteration Estimation</h3>
+
+<p>
+Adaptive RANSAC updates the estimated number of required
+iterations when a better inlier consensus is found.
+</p>
+
+<pre>
+N = log(1 - p) / log(1 - w^8)
+
+p = desired confidence (0.99)
+w = estimated inlier ratio
+8 = number of sampled correspondences
+</pre>
+
+<p>
+The algorithm uses the same eight-point fundamental matrix
+estimator and 1.5-pixel inlier threshold as the standard
+implementation.
+</p>
+
+<p>
+The iteration limit is adjusted according to the estimated
+inlier ratio, with a maximum of 3000 iterations. The
+confidence estimate relies on the usual RANSAC assumptions.
+</p>
+
+<h3>6.3 Experimental Comparison</h3>
+
+<p>
+Both algorithms were tested on the Notre Dame correspondence
+set using the same initial random seed of 42.
+</p>
+
+<table>
+<tr>
+<th>Metric</th>
+<th>Standard RANSAC</th>
+<th>Adaptive RANSAC</th>
+</tr>
+<tr>
+<td>Total input matches</td><td>1282</td><td>1282</td>
+</tr>
+<tr>
+<td>Iterations</td><td>3000</td><td>716</td>
+</tr>
+<tr>
+<td>Execution time</td><td>2.178 s</td><td>0.543 s</td>
+</tr>
+<tr>
+<td>Detected inliers</td><td>704</td><td>704</td>
+</tr>
+<tr>
+<td>Inlier percentage</td><td>54.91%</td><td>54.91%</td>
+</tr>
+<tr>
+<td>Mean reported error</td>
+<td>0.6639 px</td><td>0.6660 px</td>
+</tr>
+</table>
+
+<figure>
+<img src="images/adaptive_ransac_iterations.png"
+     alt="Adaptive RANSAC iteration comparison">
+<figcaption>
+Figure 22: Comparison of iteration counts for standard
+and adaptive RANSAC.
+</figcaption>
+</figure>
+
+<h3>6.4 Discussion</h3>
+
+<p>
+Adaptive RANSAC reduced the iteration count by approximately
+76.1%, from 3000 to 716 iterations.
+</p>
+
+<p>
+Execution time decreased from 2.178 seconds to 0.543
+seconds, corresponding to approximately a 4.01-times
+speedup in this experiment.
+</p>
+
+<p>
+Both methods reported 704 inliers. The measured mean
+epipolar errors were also close.
+</p>
+
+<p>
+However, the standard algorithm's mean error was calculated
+from 100 returned visualization matches, while the adaptive
+algorithm's error used all accepted inliers. Consequently,
+these two mean-error values are not a strictly controlled
+accuracy comparison.
+</p>
+
+<p>
+The results demonstrate that adaptive stopping can reduce
+computational work substantially while preserving a similar
+consensus result for this image pair. Performance on other
+datasets may differ.
+</p>
+</section>
+
+<section>
+<h2>7. Conclusion</h2>
+
+<p>
+This assignment demonstrated camera projection matrix
+estimation, camera center estimation, fundamental matrix
+estimation, and robust feature matching using RANSAC.
+</p>
+
+<p>
+The projection matrix achieved a residual of 0.044535.
+The normalized eight-point algorithm generated reasonable
+epipolar-line visualizations for the base image pair.
+</p>
+
+<p>
+RANSAC reduced the number of unreliable ORB matches across
+the four tested scenes. The additional normalization
+experiment showed a small reduction in mean epipolar error.
+</p>
+
+<p>
+The adaptive RANSAC extra-credit experiment demonstrated
+a substantial reduction in iteration count and measured
+runtime on the Notre Dame image pair.
+</p>
+
+<p>
+Overall, the project illustrates how geometric constraints,
+linear algebra, and robust estimation can improve matching
+between different image views.
+</p>
+</section>
+
+<section>
+<h2>8. Implementation Notes and References</h2>
+
+<p>
+The required algorithms were implemented in
+<code>student_code.py</code> using NumPy.
+The notebook <code>proj3.ipynb</code> was used for
+testing, evaluation, and visualization.
+</p>
+
+<p>
+The assignment is based on a project from Aaron Bobick's
+CS4495 course and was expanded and edited by Cusuh Ham,
+Samarth Brahmbhatt, Henry Hu, Grady Williams, and
+James Hays.
+</p>
+
+<p>
+Reference: ENSE 812 Assignment A03,
+Camera Calibration and Fundamental Matrix Estimation
+with RANSAC.
+</p>
+</section>
+
+<footer>
+ENSE 812 - Assignment A03<br>
+Camera Calibration and Fundamental Matrix Estimation
+</footer>
+
+</body>
+</html>
